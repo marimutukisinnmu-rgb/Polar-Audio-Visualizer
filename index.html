@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>Polar Visualizer Full Version</title>
+  <style>
+    body { margin: 0; background: #000; color: white; }
+    #controls { position: fixed; top: 10px; left: 10px; z-index: 10; }
+    canvas { display: block; }
+    a { display: block; margin-top: 5px; color: white; }
+  </style>
+</head>
+<body>
+  <div id="controls">
+    <input type="file" id="fileInput" accept="audio/*"><br>
+    <a id="downloadSilent"></a>
+    <a id="downloadAudio"></a>
+  </div>
+
+  <canvas id="canvas"></canvas>
+
+  <script>
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d", { alpha: true });
+    canvas.width = 800;
+    canvas.height = 800;
+
+    let audioCtx, analyser, source;
+    let dataArray, bufferLength;
+    let recorderSilent, recorderAudio;
+    let chunksSilent = [], chunksAudio = [];
+    let isDrawing = false;
+    let easedBars = [];
+
+    document.getElementById("fileInput").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 1024;
+        bufferLength = analyser.frequencyBinCount;
+        dataArray = new Uint8Array(bufferLength);
+      }
+
+      const arrayBuffer = await file.arrayBuffer();
+      const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+
+      if (source) source.disconnect();
+      source = audioCtx.createBufferSource();
+      source.buffer = audioBuffer;
+      source.connect(analyser);
+      analyser.connect(audioCtx.destination);
+
+      // --- 映像ストリーム ---
+      const canvasStream = canvas.captureStream(60);
+
+      // --- 音声ストリーム（音有り用） ---
+      const audioDest = audioCtx.createMediaStreamDestination();
+      source.connect(audioDest);
+
+      const mixedStream = new MediaStream([
+        ...canvasStream.getVideoTracks(),
+        ...audioDest.stream.getAudioTracks()
+      ]);
+
+      // --- 無音録画 ---
+      chunksSilent = [];
+      recorderSilent = new MediaRecorder(canvasStream, { mimeType: "video/webm; codecs=vp9" });
+      recorderSilent.ondataavailable = (ev) => chunksSilent.push(ev.data);
+      recorderSilent.onstop = () => {
+        const blob = new Blob(chunksSilent, { type: "video/webm" });
+        const url = URL.createObjectURL(blob);
+        const link = document.getElementById("downloadSilent");
+        link.href = url;
+        link.download = "polar_silent.webm";
+        link.textContent = "▶ ダウンロード（webm）（音無し）";
+      };
+
+      // --- 音有り録画 ---
+      chunksAudio = [];
+      recorderAudio = new MediaRecorder(mixedStream, { mimeType: "video/webm; codecs=vp9" });
+      recorderAudio.ondataavailable = (ev) => chunksAudio.push(ev.data);
+      recorderAudio.onstop = () => {
+        const blob = new Blob(chunksAudio, { type: "video/webm" });
+        const url = URL.createObjectURL(blob);
+        const link = document.getElementById("downloadAudio");
+        link.href = url;
+        link.download = "polar_audio.webm";
+        link.textContent = "▶ ダウンロード（webm）（音有り）";
+      };
+
+      // --- 自動録画開始 ---
+      recorderSilent.start();
+      recorderAudio.start();
+
+      isDrawing = true;
+      draw();
+      source.start();
+
+      // --- 曲終了で自動停止 ---
+      source.onended = () => {
+        isDrawing = false;
+        if (recorderSilent.state === "recording") recorderSilent.stop();
+        if (recorderAudio.state === "recording") recorderAudio.stop();
+      };
+    });
+
+    function draw() {
+      if (!isDrawing) return;
+      requestAnimationFrame(draw);
+      if (!analyser) return;
+
+      analyser.getByteFrequencyData(dataArray);
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const cx = canvas.width / 2;
+      const cy = canvas.height / 2;
+      const radius = 200;
+
+      // --- 基準円 ---
+      ctx.strokeStyle = "hsl(0, 0%, 60%)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // --- 棒 ---
+      for (let i = 0; i < bufferLength; i++) {
+        const value = dataArray[i] / 255;
+
+        const minBar = 10;
+        const target = minBar + value * 150;
+
+        if (!easedBars[i]) easedBars[i] = target;
+        easedBars[i] += (target - easedBars[i]) * 0.15;
+
+        const barLength = easedBars[i];
+        const angle = (i / bufferLength) * Math.PI * 2;
+
+        const x1 = cx + Math.cos(angle) * radius;
+        const y1 = cy + Math.sin(angle) * radius;
+
+        const x2 = cx + Math.cos(angle) * (radius + barLength);
+        const y2 = cy + Math.sin(angle) * (radius + barLength);
+
+        ctx.strokeStyle = `hsl(${(i / bufferLength) * 360}, 100%, 50%)`;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      }
+    }
+  </script>
+</body>
+</html>
