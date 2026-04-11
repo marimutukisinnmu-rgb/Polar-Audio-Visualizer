@@ -10,6 +10,9 @@
 
 ---
 
+## 🎥 Preview
+
+![preview](./preview-long.gif)
 ## ✨ Features
 
 - AudioContext + Canvas のリアルタイム可視化
